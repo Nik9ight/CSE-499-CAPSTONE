@@ -36,7 +36,7 @@ def variant_settings(variant):
     }
 
 
-def make_spec(dataset, variant, seed, data_root, output_root, *, checkpointing=True,
+def make_spec(dataset, variant, seed, data_root, output_root, *, checkpointing=False,
               workers=2, precision="16-mixed", geometric_augmentation=False,
               save_predictions=False):
     """Freeze the common recipe rather than inherit mutable Config.py edits."""
@@ -51,8 +51,8 @@ def make_spec(dataset, variant, seed, data_root, output_root, *, checkpointing=T
         "learning_rate": 3e-4, "warmup_epochs": 5, "freeze_backbone_epochs": 5,
         "early_stopping_patience": 20, "early_stopping_min_delta": 5e-4,
         "precision": precision, "deterministic": "warn", "num_workers": workers,
-        "gradient_checkpointing": checkpointing, "use_mixup_cutmix": False,
-        "geometric_augmentation": geometric_augmentation,
+        "gradient_checkpointing": False, "use_mixup_cutmix": False,
+        "geometric_augmentation": True,
         "seed": seed, "use_tta": False, "use_ms_tta": False,
         "ms_tta_sizes": [224], "threshold_sweep": [0.5],
         **variant_settings(variant),
