@@ -22,8 +22,12 @@ def normalize_router_config(settings=None):
     result = {**DEFAULT_ROUTER_CONFIG, **settings}
     if result["mode"] not in {"off", "fixed", "uniform", "static", "image", "region"}:
         raise ValueError(f"Unknown router mode: {result['mode']}")
-    if result["language"] not in {"all", "assigned"}:
-        raise ValueError("Router language must be 'all' or 'assigned'.")
+    if result["language"] not in {"all", "assigned", "off"}:
+        raise ValueError("Router language must be 'all', 'assigned', or 'off'.")
+    if result["mode"] != "off" and result["language"] == "off" and not result["allow_none"]:
+        raise ValueError("Language-free routing requires the zero candidate at stage 1.")
+    if result["mode"] == "fixed" and result["language"] == "off":
+        raise ValueError("Fixed assigned-text routing requires language.")
     if result["memory"] not in {"selective", "always", "off"}:
         raise ValueError("Router memory must be 'selective', 'always', or 'off'.")
     if not isinstance(result["allow_none"], bool):

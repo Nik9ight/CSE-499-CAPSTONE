@@ -114,6 +114,116 @@ Add `--save-predictions` at study creation to save prediction masks per run. The
 
 For a limited pilot, use a different output directory and selectors, for example `--datasets qata --seeds 42 --experiments I0 I7 I8 I11`. Selectors change the study manifest; a pilot directory cannot later be reused as the full-study directory without moving to a new study. The default command always schedules all 72 runs.
 
+## Section 7: full-model component removals (W0–W12)
+
+`removal_experiments.py` defines the Section 7 matrix from
+`PUBLICATION_ABLATION_MEMORY.md`. Each row starts from the **current resolved I11
+settings in `cumulative_experiments.py`**, then applies only the named removal.
+`run_removals.sh` uses the same isolated train/test workers, common initialization,
+manifest/data checks, best-only checkpoints, and phase-resume logic as the
+cumulative runner.
+
+The current recipe is batch **32**, 201 maximum epochs, two transformer blocks per
+stage, `16-mixed` training, **gradient checkpointing off**, and **geometric
+augmentation on**. Those values follow the current code, including where it differs
+from the older protocol text above. Evaluation is native FP32 at threshold 0.5,
+without TTA or calibration. `--precision` and `--workers` can override those two
+settings consistently for the study; the other recipe settings are inherited.
+
+| Row | Change from W0 / I11 |
+|---|---|
+| W0 | Full current I11 reference |
+| W1 | Disable only cascade self-attention/MLP refinement; retain guidance and routing |
+| W2 | Disable previous-stage memory and mask its router candidate |
+| W3 | Disable all frequency modules |
+| W4 | Replace ASPP with identity |
+| W5 | Disable raw-image high-resolution tail; use the d1 head and bilinear output |
+| W6 | Disable auxiliary-head execution and its loss |
+| W7 | Fixed uniform layer means for all four groups, in guidance and PEAL |
+| W8 | Layer 12 in all four guidance slots and all PEAL targets |
+| W9 | PEAL coefficient zero; retain language guidance |
+| W10 | Sequential guidance, equivalent to the current I10 settings |
+| W11 | Mask the zero-update candidate |
+| W12 | Remove BERT, text attention, hierarchy, and PEAL; route memory/zero only |
+
+W12 keeps the router scorer width and six-slot diagnostic layout. Its four text
+slots are unavailable, stage 1 selects only zero, and later stages select memory
+or zero. It requires neither prompts nor a tokenizer. W10 and W12 are package
+removals, as specified in Section 7.
+
+```bash
+# Preview all 78 run specifications without dependencies, downloads, or writes.
+bash run_removals.sh --dry-run
+
+# Check datasets, CUDA, and local model tests without starting study training.
+bash run_removals.sh --data-root /workspace/data --preflight-only
+
+# Full W0–W12 × two datasets × three seeds.
+bash run_removals.sh --data-root /workspace/data --output-root /workspace/results/removals78
+
+# Smaller pilot in its own output directory.
+bash run_removals.sh --data-root /workspace/data --output-root /workspace/results/removal_pilot \
+  --datasets qata --seeds 42 --experiments W0 W1 W9 W12
+```
+
+Set `PYTHON` to the Python executable in the CUDA environment when needed.
+The default runs **78 train/test pairs**, including fresh W0 and W10 references.
+To reuse completed cumulative references, pass their output root:
+
+```bash
+bash run_removals.sh --data-root /workspace/data \
+  --output-root /workspace/results/removals66 \
+  --reuse-cumulative /workspace/results/cumulative72
+
+# Preview which rows will be reused, without reading artifacts or writing files.
+bash run_removals.sh --reuse-cumulative /workspace/results/cumulative72 --dry-run
+```
+
+This maps **I11 → W0** and **I10 → W10**, per dataset and seed. The full matrix
+then has **66 new train/test pairs and 12 reused rows**, all included in `results.csv`.
+Only selected W0/W10 rows are reused; the other removals have no cumulative
+equivalent. Both training and testing are skipped for reused rows.
+
+Reuse requires completed training/testing metadata, `test_cases.csv`, the best
+checkpoint under the source run's `models/`, the cumulative `study_manifest.json`,
+and `initializations/seed_<seed>.pt`. Preflight checks run identity, resolved
+training/evaluation settings, native FP32 test metadata, and input fingerprints.
+Missing or mismatched artifacts cause an error before study training; there is no
+silent fallback to a fresh reference. The source code hash is recorded for audit;
+reuse does not establish that arbitrary historical code changes are equivalent.
+
+The runner copies reference metadata and case metrics into the W0/W10 directories,
+keeps checkpoint paths pointing to the cumulative study, and records provenance
+in `reuse.json`, the removal manifest, and CSV columns `reused_experiment` and
+`reused_from`. Keep the source study available and unchanged for resume. It may
+be a copied study: checkpoint paths are resolved under the supplied root.
+Prediction images, if requested in the original study, remain in that study.
+
+Common untrained initialization archives are copied into the removal study before
+new runs start, preserving paired initialization with the reused references.
+Resume retains any new tensors added by the removal runs. Cumulative artifacts
+are read-only; the two output directories must be separate and non-nested.
+`--preflight-only` validates reuse but does not import results or initialization.
+Selecting only W1–W12 omits reference training, but paired effects stay blank
+without a completed W0 in the selected study. Select W0 when comparisons are needed.
+
+Outputs use `<output-root>/<dataset>/Wn/seed_<seed>/` and one `results.csv`.
+The CSV includes each removal's own scores, seed mean/sample SD, matched W0 score,
+and `full_minus_removal_macro_dice_pp = 100 * (W0 Dice - Wn Dice)`.
+Positive values mean removal hurts; negative values mean removal improves Dice.
+`paired_seeds`, `paired_mean_drop_pp`, and `paired_std_drop_pp` summarize only
+completed matched pairs. Missing pairs stay blank, and sample SD stays blank
+with only one observation. These SDs are not confidence intervals. Boundary
+metrics, confidence intervals, and parameter/latency benchmarks are outside this runner.
+
+Rerun the identical command to skip completed train/test pairs or retry failed
+phases. Interrupted training restarts from the beginning, as in current I11.
+Use a new output directory when changing code, data, or the selected matrix.
+
+```bash
+python -m pytest tests/test_removal_runner.py tests/test_removal_models.py -q
+```
+
 ## Visualize the best I11 seed
 
 `visualize_i11.py` compares **validation global Dice** in the three I11

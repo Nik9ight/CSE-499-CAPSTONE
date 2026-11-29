@@ -263,11 +263,11 @@ class LViTN(nn.Module):
         self.use_high_res_tail = use_high_res_tail
         if text_fusion_mode not in {"learned", "uniform", "final"}:
             raise ValueError("text_fusion_mode must be learned, uniform, or final.")
-        if not use_text and normalize_router_config(router_config)["mode"] != "off":
-            raise ValueError("Image-only cumulative variants require routing off.")
         self.img_size = img_size
         self.text_embed_dim = text_embed_dim
         self.router_config = normalize_router_config(router_config)
+        if self.router_config["mode"] != "off" and (self.router_config["language"] != "off") != use_text:
+            raise ValueError("Router language availability must match use_text.")
         if self.router_config["mode"] != "off" and num_text_groups != 4:
             raise ValueError("Joint routing requires exactly four language groups.")
 
@@ -424,6 +424,14 @@ class LViTN(nn.Module):
     def _fuse_text(self, hidden_stack):
         if self.text_fusion_mode == "final":
             return (hidden_stack[:, -1],) * 4
+        if self.text_fusion_mode == "uniform":
+            # A fixed mean remains fixed even after loading common initialization.
+            b, n, length, dim = hidden_stack.shape
+            if n != self.text_fusion.num_layers:
+                raise ValueError(f"Expected {self.text_fusion.num_layers} layers, got {n}.")
+            return hidden_stack.reshape(
+                b, self.text_fusion.num_groups, self.text_fusion.group_size, length, dim,
+            ).mean(dim=2).unbind(dim=1)
         return self.text_fusion(hidden_stack)
 
     def forward(self, x: torch.Tensor, text=None, text_mask=None,
@@ -459,7 +467,8 @@ class LViTN(nn.Module):
 
         # PEAL keeps its original stage/group targets; routing selects guidance separately.
         text_groups = (tx1, tx2, tx3, tx4)
-        all_text = torch.stack(text_groups, dim=1) if self.router_config["mode"] != "off" else None
+        all_text = (torch.stack(text_groups, dim=1)
+                    if self.use_text and self.router_config["mode"] != "off" else None)
         tokens, routing = [], {}
         previous = None
         for index, (stage, feature, stage_text) in enumerate(zip(

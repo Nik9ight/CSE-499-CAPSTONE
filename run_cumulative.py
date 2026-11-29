@@ -41,7 +41,7 @@ def read_json(path):
 
 def source_hash():
     digest = hashlib.sha256()
-    for path in sorted([*ROOT.glob("*.py"), *ROOT.glob("nets/*.py"), ROOT / "run_cumulative.sh"]):
+    for path in sorted([*ROOT.glob("*.py"), *ROOT.glob("nets/*.py"), *ROOT.glob("run_*.sh")]):
         digest.update(str(path.relative_to(ROOT)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -141,7 +141,7 @@ def completed(spec):
     return True
 
 
-def write_results(specs, output):
+def write_results(specs, output, *, removals=False):
     rows = []
     for spec in specs:
         run_dir = Path(spec["run_dir"])
@@ -152,30 +152,55 @@ def write_results(specs, output):
         row.update(status="completed" if completed(spec) else state.get("status", "pending"),
                    train_precision=settings["precision"], eval_precision="32",
                    checkpointing=settings["gradient_checkpointing"],
-                   router_mode=settings["router_config"]["mode"])
+                   router_mode=settings["router_config"]["mode"],
+                   router_language=settings["router_config"].get("language", "all"),
+                   router_memory=settings["router_config"].get("memory", "selective"),
+                   router_allow_none=settings["router_config"].get("allow_none", True))
         rows.append(row)
     by_key = {(r["dataset"], r["experiment"], r["seed"]): r for r in rows}
     for row in rows:
         if row["status"] != "completed":
             continue
-        index = VARIANTS.index(row["experiment"])
-        references = {"delta_macro_dice_vs_I0_pp": "I0", "delta_macro_dice_vs_I6_pp": "I6"}
-        if index:
-            references["delta_macro_dice_previous_pp"] = VARIANTS[index - 1]
+        if removals:
+            references = {"full_minus_removal_macro_dice_pp": "W0"}
+        else:
+            index = VARIANTS.index(row["experiment"])
+            references = {"delta_macro_dice_vs_I0_pp": "I0", "delta_macro_dice_vs_I6_pp": "I6"}
+            if index:
+                references["delta_macro_dice_previous_pp"] = VARIANTS[index - 1]
         for field, variant in references.items():
             reference = by_key.get((row["dataset"], variant, row["seed"]))
             if reference and reference["status"] == "completed":
-                row[field] = 100 * (row["test_macro_dice"] - reference["test_macro_dice"])
+                difference = 100 * (row["test_macro_dice"] - reference["test_macro_dice"])
+                row[field] = -difference if removals else difference
+                if removals:
+                    row["full_macro_dice"] = reference["test_macro_dice"]
         values = [r["test_macro_dice"] for r in rows if r["dataset"] == row["dataset"] and
                   r["experiment"] == row["experiment"] and r["status"] == "completed"]
         row["completed_seeds"] = len(values)
         row["seed_mean_macro_dice"] = statistics.mean(values)
         row["seed_std_macro_dice"] = statistics.stdev(values) if len(values) > 1 else ""
+    fields = FIELDS
+    if removals:
+        fields = tuple(f for f in FIELDS if not f.startswith("delta_macro_dice_")) + (
+            "router_language", "router_memory", "router_allow_none", "full_macro_dice",
+            "full_minus_removal_macro_dice_pp", "paired_seeds",
+            "paired_mean_drop_pp", "paired_std_drop_pp",
+            "reused_experiment", "reused_from",
+        )
+        for row in rows:
+            differences = [r["full_minus_removal_macro_dice_pp"] for r in rows
+                           if r["dataset"] == row["dataset"] and r["experiment"] == row["experiment"]
+                           and "full_minus_removal_macro_dice_pp" in r]
+            row["paired_seeds"] = len(differences)
+            if differences:
+                row["paired_mean_drop_pp"] = statistics.mean(differences)
+                row["paired_std_drop_pp"] = statistics.stdev(differences) if len(differences) > 1 else ""
     output = Path(output)
     fd, temporary = tempfile.mkstemp(prefix="results-", dir=output.parent)
     try:
         with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
+            writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
             handle.flush()
@@ -186,10 +211,11 @@ def write_results(specs, output):
             os.unlink(temporary)
 
 
-def execute(specs, output_root, *, fail_fast=False):
+def execute(specs, output_root, *, fail_fast=False, results_writer=None):
     """Resume completed phases; a failed test never causes a completed fit to repeat."""
     results_path = Path(output_root) / "results.csv"
-    write_results(specs, results_path)
+    writer = results_writer or write_results
+    writer(specs, results_path)
     failed = 0
     for index, spec in enumerate(specs, 1):
         run_dir = Path(spec["run_dir"])
@@ -209,7 +235,7 @@ def execute(specs, output_root, *, fail_fast=False):
             state.update(status="training" if stage == "train" else "testing", error="")
             state[f"{stage}_attempts"] = state.get(f"{stage}_attempts", 0) + 1
             atomic_json(state_path, state)
-            write_results(specs, results_path)
+            writer(specs, results_path)
             log_path = run_dir / f"{stage}.log"
             print(f"[{index}/{len(specs)}] {stage}: {spec['dataset']} {spec['experiment']} "
                   f"seed {spec['seed']} batch 32 — {log_path}", flush=True)
@@ -235,7 +261,7 @@ def execute(specs, output_root, *, fail_fast=False):
                 key = f"{stage}_seconds_total"
                 state[key] = state.get(key, 0.0) + time.monotonic() - started
                 atomic_json(state_path, state)
-                write_results(specs, results_path)
+                writer(specs, results_path)
         if failed and fail_fast:
             break
     print(f"Results: {results_path} ({sum(completed(s) for s in specs)}/{len(specs)} completed)", flush=True)
@@ -272,6 +298,12 @@ def main(argv=None):
     if args.dry_run:
         print(json.dumps(specs, indent=2))
         return 0
+    return run_study(specs, args)
+
+
+def run_study(specs, args, *, results_writer=None, model_tests=("test_cumulative_models.py",),
+              prepare_study=None, initialize_study=None):
+    """Shared preflight, manifest lock, isolated workers, and resumable execution."""
     args.output_root = args.output_root.resolve()
     args.output_root.mkdir(parents=True, exist_ok=True)
     with (args.output_root / ".study.lock").open("a") as lock:
@@ -281,19 +313,22 @@ def main(argv=None):
             raise RuntimeError("Another runner is using this output directory.") from None
         print("Checking split/prompt files and hashing inputs...", flush=True)
         fingerprints = validate_data(specs)
-        check = "import torch, torchvision, pytorch_lightning, monai, timm, transformers, cv2, ml_collections; " \
-                "assert torch.cuda.is_available(), 'CUDA GPU/PyTorch unavailable'; " \
-                "print('GPU:', torch.cuda.get_device_name(0), 'PyTorch:', torch.__version__)"
-        subprocess.run([sys.executable, "-c", check], check=True, cwd=ROOT)
+        prepared = prepare_study(specs, fingerprints) if prepare_study else {}
         manifest = {"schema_version": 1, "source_sha256": source_hash(),
                     "data": fingerprints, "runs": specs}
+        if prepared:
+            manifest["reuse"] = prepared
         manifest_path = args.output_root / "study_manifest.json"
         if manifest_path.exists() and read_json(manifest_path) != manifest:
             raise ValueError("Code, inputs, or study settings changed. Use a new --output-root "
                              "to avoid mixing incompatible experiments.")
-        print("Checking cumulative model forwards, gradients, checkpoint reloads, and train/test integration...", flush=True)
+        check = "import torch, torchvision, pytorch_lightning, monai, timm, transformers, cv2, ml_collections; " \
+                "assert torch.cuda.is_available(), 'CUDA GPU/PyTorch unavailable'; " \
+                "print('GPU:', torch.cuda.get_device_name(0), 'PyTorch:', torch.__version__)"
+        subprocess.run([sys.executable, "-c", check], check=True, cwd=ROOT)
+        print("Checking model forwards, gradients, checkpoint reloads, and train/test integration...", flush=True)
         subprocess.run(
-            [sys.executable, "-m", "pytest", str(ROOT / "tests/test_cumulative_models.py"), "-q"],
+            [sys.executable, "-m", "pytest", *(str(ROOT / "tests" / name) for name in model_tests), "-q"],
             check=True, cwd=ROOT,
             env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1"),
         )
@@ -301,7 +336,9 @@ def main(argv=None):
             print("Preflight passed. No training started.")
             return 0
         atomic_json(manifest_path, manifest)
-        return execute(specs, args.output_root, fail_fast=args.fail_fast)
+        if initialize_study:
+            initialize_study(prepared)
+        return execute(specs, args.output_root, fail_fast=args.fail_fast, results_writer=results_writer)
 
 
 if __name__ == "__main__":

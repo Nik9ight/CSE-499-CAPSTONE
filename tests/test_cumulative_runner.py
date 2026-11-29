@@ -59,7 +59,8 @@ def test_shell_dry_run_has_exactly_72_unique_runs_without_creating_outputs(tmp_p
     assert len({(s["dataset"], s["experiment"], s["seed"]) for s in specs}) == 72
     assert not (tmp_path / "unused").exists()
     assert all(s["settings"]["batch_size"] == s["evaluation"]["batch_size"] == 32 for s in specs)
-    assert all(s["settings"]["gradient_checkpointing"] for s in specs)
+    assert all(s["settings"]["gradient_checkpointing"] is False for s in specs)
+    assert all(s["settings"]["geometric_augmentation"] is True for s in specs)
 
 
 def test_cumulative_treatments_do_not_leak_text_or_losses():

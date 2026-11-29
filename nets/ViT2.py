@@ -149,8 +149,8 @@ class CascadeViTBlock(nn.Module):
         self.use_visual_refinement = use_visual_refinement
         self.use_adaptive_gated_fusion = use_adaptive_gated_fusion
         routing = normalize_router_config(router_config)
-        if not use_text and routing["mode"] != "off":
-            raise ValueError("Image-only cumulative variants require routing off.")
+        if routing["mode"] != "off" and (routing["language"] != "off") != use_text:
+            raise ValueError("Router language availability must match use_text.")
         if routing["mode"] != "off" and use_adaptive_gated_fusion:
             raise ValueError("Joint routing and legacy adaptive gated fusion are alternative guidance paths.")
         safe = _safe_heads(embed_dim, num_heads)
@@ -249,19 +249,20 @@ class CascadeViTBlock(nn.Module):
         return x
 
     def _routed_guidance(self, x, text, prev_tokens, text_mask, override, diagnostics):
-        if text.ndim != 4 or text.shape[1] != 4:
-            raise ValueError("Joint routing requires four text groups [B,4,L,D].")
-        if text_mask is not None and not text_mask.bool().any(dim=-1).all():
-            raise ValueError("Each description needs at least one unmasked token.")
-        query = self.norm_text(x)
-        candidates = []
-        # One shared attention module; each group has its own token-wise softmax.
-        for group in text.unbind(dim=1):
-            response, _ = self.text_cross_attn(
-                query, group, group, need_weights=False,
-                key_padding_mask=(text_mask == 0) if text_mask is not None else None,
-            )
-            candidates.append(self.ls_text(self.post_norm_text(response)))
+        candidates = [torch.zeros_like(x) for _ in range(4)]
+        if self.use_text:
+            if text is None or text.ndim != 4 or text.shape[1] != 4:
+                raise ValueError("Joint routing requires four text groups [B,4,L,D].")
+            if text_mask is not None and not text_mask.bool().any(dim=-1).all():
+                raise ValueError("Each description needs at least one unmasked token.")
+            query = self.norm_text(x)
+            # One shared attention module; each group has its own token-wise softmax.
+            for index, group in enumerate(text.unbind(dim=1)):
+                response, _ = self.text_cross_attn(
+                    query, group, group, need_weights=False,
+                    key_padding_mask=(text_mask == 0) if text_mask is not None else None,
+                )
+                candidates[index] = self.ls_text(self.post_norm_text(response))
         has_memory = (
             self.use_prev_cross_attention and self.prev_cross_attn is not None
             and prev_tokens is not None and self.router.settings["memory"] != "off"

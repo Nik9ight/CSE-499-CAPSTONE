@@ -42,6 +42,8 @@ class JointGuidanceRouter(nn.Module):
 
     def _available(self, device, has_memory: bool) -> torch.Tensor:
         available = torch.ones(6, device=device, dtype=torch.bool)
+        if self.settings["language"] == "off":
+            available[:4] = False
         if self.settings["language"] == "assigned":
             available[:4] = False
             available[self.assigned_group] = True
@@ -50,6 +52,8 @@ class JointGuidanceRouter(nn.Module):
         return available
 
     def _fixed_weights(self, reference, available):
+        if self.settings["language"] == "off":
+            raise ValueError("Fixed assigned-text routing requires language.")
         weights = torch.zeros_like(reference)
         weights[..., self.assigned_group] = 1.0
         weights[..., 4] = available[4].to(weights.dtype)
