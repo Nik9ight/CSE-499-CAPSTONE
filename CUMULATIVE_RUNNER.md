@@ -93,7 +93,6 @@ The recipe is resolved by `cumulative_experiments.py`, independently of edits to
     test_cases.csv
     training/version_*/metrics.csv
     models/best*.ckpt
-    models/last.ckpt
   ...remaining dataset/variant/seed directories...
 ```
 
@@ -101,7 +100,7 @@ The recipe is resolved by `cumulative_experiments.py`, independently of edits to
 
 It also contains paired macro-Dice differences in percentage points versus the preceding variant, I0, and I6. These cells fill when both matching seed results exist. Mean and sample standard deviation across completed seeds are repeated on each completed row of the same dataset/variant; `completed_seeds` makes partial summaries explicit. Individual scores are on [0,1]. No failed/missing score is replaced by zero.
 
-**Resume with the identical launch command and output directory.** Completed train/test pairs are skipped. If training completed but testing failed, only testing repeats. Interrupted training resumes from `last.ckpt` when available, otherwise starts again. Resume is at a saved epoch boundary; worker augmentation/data-order RNG state is not fully restored, so interrupted training is not promised to be bitwise identical to uninterrupted training. Resume attempts are recorded.
+**Resume with the identical launch command and output directory.** Completed train/test pairs are skipped. If training completed but testing failed, only testing repeats. Interrupted training starts again from the beginning; only the best validation checkpoint is saved.
 
 By default, a failed run is recorded and the runner continues with the other runs, then returns a nonzero exit code. Use `--fail-fast` to stop at the first failure. Ctrl-C/SIGTERM stops the active child and records interruption. Avoid launching multiple runners against the same output directory; an advisory lock enforces one writer. Changing source, data, or settings requires a new output directory rather than mixing incompatible results.
 

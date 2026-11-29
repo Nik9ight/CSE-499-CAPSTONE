@@ -172,10 +172,10 @@ def test_worker_real_fit_then_test_on_local_encoders(tiny_settings, tmp_path, mo
                             warmup_epochs=1, freeze_backbone_epochs=0,
                             vit_drop_path_rate=0.0, aspp_dropout=0.0, num_workers=0)
     # Fixture substitutes local encoders; the worker still exercises real Lightning,
-    # losses, callbacks, best/last checkpoints, strict reload, and test CSV/JSON export.
+    # losses, callbacks, best-only checkpointing, strict reload, and test CSV/JSON export.
     trained = cumulative_worker.train(spec, accelerator="cpu")
     assert Path(trained["checkpoint"]).is_file()
-    assert (Path(spec["run_dir"]) / "models" / "last.ckpt").is_file()
+    assert not (Path(spec["run_dir"]) / "models" / "last.ckpt").exists()
     assert trained["epochs_completed"] == 2
     result = cumulative_worker.test(spec, device_name="cpu")
     assert result["checkpoint"] == trained["checkpoint"]

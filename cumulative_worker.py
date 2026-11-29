@@ -78,7 +78,7 @@ def train(spec, *, accelerator="gpu"):
     init_hash = shared_initialization(model.model, spec["initialization_path"])
     checkpoint = ModelCheckpoint(
         dirpath=run_dir / "models", filename="best", monitor="val/dice", mode="max",
-        save_top_k=1, save_last=True, auto_insert_metric_name=False,
+        save_top_k=1, save_last=False, auto_insert_metric_name=False,
     )
     early_stop = EarlyStopping(monitor="val/dice", mode="max",
                                patience=config.early_stopping_patience,
@@ -93,8 +93,7 @@ def train(spec, *, accelerator="gpu"):
         log_every_n_steps=min(config.print_frequency, max(1, len(dm.train_dataloader()))),
         enable_progress_bar=False,
     )
-    last = run_dir / "models" / "last.ckpt"
-    trainer.fit(model, datamodule=dm, ckpt_path=str(last) if last.exists() else None)
+    trainer.fit(model, datamodule=dm)
     best = Path(checkpoint.best_model_path)
     if not checkpoint.best_model_path or not best.is_file():
         raise RuntimeError("Training ended without a best validation checkpoint.")
