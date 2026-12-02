@@ -39,20 +39,22 @@ def variant_settings(variant):
 
 def make_spec(dataset, variant, seed, data_root, output_root, *, checkpointing=False,
               workers=2, precision="16-mixed", geometric_augmentation=False,
-              save_predictions=False):
+              save_predictions=False, vit_depth=2):
     """Freeze the common recipe rather than inherit mutable Config.py edits."""
+    if isinstance(vit_depth, bool) or not isinstance(vit_depth, int) or vit_depth < 1:
+        raise ValueError("vit_depth must be a positive integer.")
     settings = {
         "backbone": "convnext_tiny.in12k_ft_in1k",
         "text_encoder": "microsoft/BiomedVLP-CXR-BERT-specialized",
         "text_embed_dim": 768, "img_size": 224, "n_channels": 3, "n_labels": 1,
-        "vit_depth": 2, "vit_heads": 8, "vit_drop_rate": 0.0,
+        "vit_depth": vit_depth, "vit_heads": 8, "vit_drop_rate": 0.0,
         "vit_drop_path_rate": 0.2, "freq_sigma_init": 5.0,
         "aspp_in_out_ch": 384, "aspp_dilations": [1, 3, 6, 9], "aspp_dropout": 0.1,
         "aux_loss_weights": [0.3, 0.5], "epochs": 201, "batch_size": 32,
         "learning_rate": 3e-4, "warmup_epochs": 5, "freeze_backbone_epochs": 5,
         "early_stopping_patience": 20, "early_stopping_min_delta": 5e-4,
         "precision": precision, "deterministic": "warn", "num_workers": workers,
-        "gradient_checkpointing": False, "use_mixup_cutmix": False,
+        "gradient_checkpointing": checkpointing, "use_mixup_cutmix": False,
         "geometric_augmentation": True,
         "seed": seed, "use_tta": False, "use_ms_tta": False,
         "ms_tta_sizes": [224], "threshold_sweep": [0.5],

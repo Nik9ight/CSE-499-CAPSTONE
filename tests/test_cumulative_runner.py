@@ -62,6 +62,7 @@ def test_shell_dry_run_has_exactly_72_unique_runs_without_creating_outputs(tmp_p
     assert all(s["settings"]["batch_size"] == s["evaluation"]["batch_size"] == 32 for s in specs)
     assert all(s["settings"]["gradient_checkpointing"] is False for s in specs)
     assert all(s["settings"]["geometric_augmentation"] is True for s in specs)
+    assert all(s["settings"]["vit_depth"] == 2 for s in specs)
     assert {s["dataset"] for s in specs} == {"qata", "MosMed"}
 
 
@@ -104,6 +105,57 @@ def test_cumulative_treatments_do_not_leak_text_or_losses():
     assert variant_settings("I9")["peal_loss_weight"] == 0
     assert variant_settings("I10")["peal_loss_weight"] == 0.2
     assert variant_settings("I11")["router_config"]["mode"] == "region"
+
+
+@pytest.mark.parametrize("checkpoint_flags,enabled", [([], False), (["--checkpointing"], True),
+                                                       (["--no-checkpointing"], False)])
+def test_depth_four_qata_study_preserves_recipe_and_serializes_options(tmp_path, checkpoint_flags, enabled):
+    output = tmp_path / "depth4"
+    result = subprocess.run([
+        sys.executable, "-S", str(ROOT / "run_cumulative.py"), "--datasets", "qata",
+        "--seeds", "42", "--experiments", "I8", "I9", "I10", "--vit-depth", "4",
+        "--output-root", str(output), "--dry-run", *checkpoint_flags,
+    ], capture_output=True, text=True, check=True)
+    specs = json.loads(result.stdout.split("\n", 1)[1])
+    assert [(s["dataset"], s["experiment"], s["seed"]) for s in specs] == [
+        ("qata", v, 42) for v in ("I8", "I9", "I10")]
+    for spec in specs:
+        baseline = make_spec("qata", spec["experiment"], 42, ROOT / "data", output)
+        expected = {**baseline["settings"], "vit_depth": 4, "gradient_checkpointing": enabled}
+        assert spec["settings"] == expected
+        assert spec["evaluation"] == baseline["evaluation"]
+        snapshot = configure(SimpleNamespace(), spec)
+        assert snapshot["model_kwargs"]["vit_depth"] == 4
+        assert snapshot["model_kwargs"]["use_checkpoint"] is enabled
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("options", [["--vit-depth", "0"], ["--vit-depth", "-2"],
+                                     ["--vit-depth", "2.5"], ["--checkpointing", "--no-checkpointing"]])
+def test_invalid_depth_and_conflicting_checkpoint_flags_are_rejected(options):
+    result = subprocess.run([sys.executable, str(ROOT / "run_cumulative.py"), "--dry-run", *options],
+                            capture_output=True, text=True)
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize("depth", [0, -1, 2.5, True])
+def test_spec_rejects_invalid_depth(tmp_path, depth):
+    with pytest.raises(ValueError, match="positive integer"):
+        make_spec("qata", "I8", 42, tmp_path, tmp_path, vit_depth=depth)
+
+
+def test_depth_is_reported_and_cannot_change_on_resume(tmp_path, monkeypatch):
+    specs = [make_spec("qata", v, 42, tmp_path / "data", tmp_path, vit_depth=4)
+             for v in ("I8", "I9", "I10")]
+    calls = []
+    monkeypatch.setattr(runner, "run_stage", fake_worker(calls))
+    assert runner.execute(specs, tmp_path) == 0
+    assert all(r["vit_depth"] == "4" for r in read_rows(tmp_path))
+    assert runner.execute(specs, tmp_path) == 0
+    assert len(calls) == 6
+    specs[0]["settings"]["vit_depth"] = 2
+    with pytest.raises(ValueError, match="configuration changed"):
+        runner.execute(specs, tmp_path)
 
 
 def test_all_72_train_then_test_and_resume_without_duplicate_rows(tmp_path, monkeypatch):

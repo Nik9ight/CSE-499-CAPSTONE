@@ -19,7 +19,7 @@ from experiment_io import atomic_json
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = (
-    "dataset", "experiment", "description", "seed", "status", "batch_size",
+    "dataset", "experiment", "description", "seed", "status", "batch_size", "vit_depth",
     "train_precision", "eval_precision", "checkpointing", "geometric_augmentation",
     "use_visual_refinement", "use_prev_cross_attention", "use_freq", "use_aspp",
     "use_high_res_tail", "deep_supervision", "use_text", "text_fusion_mode",
@@ -276,24 +276,33 @@ def main(argv=None):
                         help="Datasets to run (default: qata MosMed); select kvasir explicitly.")
     parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS))
     parser.add_argument("--experiments", nargs="+", choices=VARIANTS, default=list(VARIANTS))
+    parser.add_argument("--vit-depth", type=int, default=2,
+                        help="Transformer blocks per cascade stage (default: 2). Use a separate study for a different depth.")
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--precision", choices=("16-mixed", "bf16-mixed", "32"), default="16-mixed")
-    parser.add_argument("--no-checkpointing", action="store_true")
+    checkpointing = parser.add_mutually_exclusive_group()
+    checkpointing.add_argument("--checkpointing", dest="checkpointing", action="store_true",
+                               help="Enable gradient checkpointing to reduce activation memory.")
+    checkpointing.add_argument("--no-checkpointing", dest="checkpointing", action="store_false",
+                               help="Disable gradient checkpointing (default).")
+    parser.set_defaults(checkpointing=False)
     parser.add_argument("--legacy-geometric-augmentation", action="store_true")
     parser.add_argument("--save-predictions", action="store_true")
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="List resolved runs without imports, downloads, or training.")
     parser.add_argument("--preflight-only", action="store_true", help="Check data and CUDA environment without training.")
     args = parser.parse_args(argv)
+    if args.vit_depth < 1:
+        parser.error("--vit-depth must be a positive integer.")
     if args.workers < 0 or any(seed < 0 or seed >= 2**32 for seed in args.seeds):
         parser.error("workers must be nonnegative and seeds must be in [0, 2**32).")
     for values in (args.datasets, args.seeds, args.experiments):
         if len(values) != len(set(values)):
             parser.error("Duplicate datasets, seeds, or experiments would duplicate runs.")
     specs = [make_spec(dataset, variant, seed, args.data_root, args.output_root,
-                       checkpointing=not args.no_checkpointing, workers=args.workers,
+                       checkpointing=args.checkpointing, workers=args.workers,
                        precision=args.precision, geometric_augmentation=args.legacy_geometric_augmentation,
-                       save_predictions=args.save_predictions)
+                       save_predictions=args.save_predictions, vit_depth=args.vit_depth)
              for dataset in args.datasets for seed in args.seeds for variant in args.experiments]
     print(f"{len(specs)} runs; batch size 32; train then native test for each run.", flush=True)
     if args.dry_run:

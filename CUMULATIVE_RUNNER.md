@@ -114,13 +114,52 @@ The runner uses one visible GPU, respecting `CUDA_VISIBLE_DEVICES`. It does not 
 
 The recipe is resolved by `cumulative_experiments.py`, independently of edits to common training values in `Config.py`: depth 2, image size 224, 201 maximum epochs, five warmup/frozen-backbone epochs, LR 3e-4 for heads and 3e-5 for the backbone, early-stopping patience 20 and min_delta 5e-4. Every row trains independently. Shared untrained parameter tensors are cached by seed/name/shape across variants; pretrained backbone/BERT weights are excluded from that cache.
 
-**Batch-32 protocol choices:** gradient checkpointing is enabled for every row, and training uses `16-mixed`. Use `--no-checkpointing` or `--precision bf16-mixed` only as a consistent whole-study choice with a separate output directory. The runner never silently reduces the requested batch size on OOM. Small final batches are retained; preflight rejects a training split whose final batch would contain only one case when ASPP is used.
+**Batch-32 protocol choices:** gradient checkpointing is off by default, and training uses `16-mixed`. Add `--checkpointing` to enable activation recomputation for a whole study; `--no-checkpointing` explicitly keeps the default. Use a separate output directory when changing checkpointing or precision. The runner never silently reduces the requested batch size on OOM. Small final batches are retained; preflight rejects a training split whose final batch would contain only one case when ASPP is used.
 
-**Augmentation:** by default, the runner disables geometric transforms for every row, preserving correspondence with directional text; photometric augmentation remains. `--legacy-geometric-augmentation` restores the existing flips/rotations/grid distortion consistently across rows. This is recorded in every run and the result CSV. New batch/initialization/augmentation settings mean older seed-42 results should not be inserted into this study.
+**Augmentation:** the current resolved recipe enables geometric transforms for every row, alongside photometric augmentation. `make_spec()` currently fixes `geometric_augmentation=True`, so the legacy `--legacy-geometric-augmentation` flag does not change it. The resolved value is recorded in every run and the result CSV. Older results with another augmentation policy should not be inserted into this study.
 
 **Testing:** E0/native protocol, FP32, one 224 × 224 forward, threshold 0.5, no TTA. Saved calibration files are ignored. Test data is never used for checkpoint or threshold selection. This runner does not execute the plan's optional calibrated/TTA, boundary-metric, or router-removal studies.
 
 ## Results and resume
+
+### Separate depth-4 study: QaTa I8/I9/I10, seed 42
+
+`--vit-depth` sets the number of transformer blocks **per cascade stage** and
+defaults to 2. Depth 4 means 16 blocks across the four stages. The value is saved
+in each run's specification, model/checkpoint settings, and `results.csv`.
+Testing restores the depth from the selected checkpoint.
+
+From the project directory in the cloud GPU Python environment:
+
+```bash
+bash run_cumulative.sh \
+  --datasets qata \
+  --seeds 42 \
+  --experiments I8 I9 I10 \
+  --vit-depth 4 \
+  --output-root cumulative_results_qata_depth4_seed42
+```
+
+This schedules **three independent train/test pairs**. The batch size stays 32,
+training precision stays `16-mixed`, geometric augmentation stays on, and
+gradient checkpointing stays off. The stochastic-depth maximum remains 0.2,
+distributed across the 16 blocks. `Config.py` does not need editing.
+Use `--data-root` if your dataset parent is not the project's `data/` directory.
+Add `--dry-run` to inspect the specifications, or `--preflight-only` to validate
+data, CUDA, and tiny-model checks before full training. Tiny-model checks do not
+establish whether the real depth-4 batch fits in GPU memory.
+
+If activation memory requires it, add `--checkpointing` and use a different
+output directory, such as `cumulative_results_qata_depth4_seed42_checkpointed`.
+There is no automatic checkpointing or batch-size fallback. For a matched depth
+comparison, use the same checkpointing policy for its depth-2 reference.
+
+Keep depth-4 outputs separate from depth-2 outputs and rerun the exact command
+to resume. Changing depth inside an existing study is rejected by the manifest
+and run-configuration checks. Use a new output directory for this code version;
+older study manifests also check the source hash.
+
+### Run artifacts
 
 ```text
 <output-root>/

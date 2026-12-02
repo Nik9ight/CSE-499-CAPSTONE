@@ -25,10 +25,12 @@ def model_settings(tiny_settings, variant, checkpointed=False):
             "use_checkpoint": checkpointed}
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.parametrize("variant,depth", [(variant, 1) for variant in VARIANTS] +
+                         [(variant, 4) for variant in ("I8", "I9", "I10")])
 @pytest.mark.parametrize("checkpointed", [False, True])
-def test_each_variant_backward_and_checkpoint_roundtrip(tiny_settings, variant, checkpointed, tmp_path, monkeypatch):
+def test_each_variant_backward_and_checkpoint_roundtrip(tiny_settings, variant, depth, checkpointed, tmp_path, monkeypatch):
     settings = model_settings(tiny_settings, variant, checkpointed)
+    settings["vit_depth"] = depth
     if not settings["use_text"]:
         def forbidden_encoder(**kwargs):
             raise AssertionError("An image-only variant must not construct a text encoder")
@@ -37,6 +39,8 @@ def test_each_variant_backward_and_checkpoint_roundtrip(tiny_settings, variant, 
     module = LViTLightningModule(model_kwargs=settings, backbone_pretrained=False,
                                  peal_loss_weight=treatment["peal_loss_weight"],
                                  deep_supervision_loss_weight=treatment["deep_supervision_loss_weight"])
+    assert all(len(stage.blocks) == depth for stage in (
+        module.model.stage1, module.model.stage2, module.model.stage3, module.model.stage4))
     batch = sample_batch()
     if not settings["use_text"]:
         batch = {k: v for k, v in batch.items() if k in ("image", "label")}
@@ -64,6 +68,8 @@ def test_each_variant_backward_and_checkpoint_roundtrip(tiny_settings, variant, 
     path = tmp_path / "model.ckpt"
     torch.save({"hyper_parameters": {"model_kwargs": settings}, "state_dict": module.state_dict()}, path)
     restored, _ = evaluation.load_model("cpu", path)
+    assert all(len(stage.blocks) == depth for stage in (
+        restored.stage1, restored.stage2, restored.stage3, restored.stage4))
     with torch.no_grad():
         torch.testing.assert_close(restored(batch["image"], text)["main"], expected)
 
