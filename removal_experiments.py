@@ -1,7 +1,7 @@
 """Section 7: one removal at a time from the current cumulative I11 recipe."""
 from pathlib import Path
 
-from cumulative_experiments import DATASETS, SEEDS, make_spec as cumulative_spec
+from cumulative_experiments import DATASETS, DEFAULT_DATASETS, SEEDS, make_spec as cumulative_spec
 from cumulative_experiments import variant_settings as cumulative_settings
 
 

@@ -26,6 +26,7 @@ cumulative_results/
 removal_results/
 qata/
 MosMed/
+kvasir/
 mosmed/
 # Experiment logs and checkpoints stay on the machine that ran them (see EXPERIMENT_LOG.md)
 experiment_logs/

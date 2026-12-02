@@ -4,17 +4,18 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import run_cumulative as runner
-from cumulative_experiments import DATASETS, SEEDS, VARIANTS, make_spec, variant_settings
+from cumulative_experiments import DEFAULT_DATASETS, SEEDS, VARIANTS, configure, make_spec, variant_settings
 from experiment_io import atomic_json
 
 
-def specs_at(tmp_path, variants=VARIANTS, datasets=DATASETS, seeds=SEEDS):
+def specs_at(tmp_path, variants=VARIANTS, datasets=DEFAULT_DATASETS, seeds=SEEDS):
     return [make_spec(d, v, s, tmp_path / "data", tmp_path)
             for d in datasets for s in seeds for v in variants]
 
@@ -61,6 +62,33 @@ def test_shell_dry_run_has_exactly_72_unique_runs_without_creating_outputs(tmp_p
     assert all(s["settings"]["batch_size"] == s["evaluation"]["batch_size"] == 32 for s in specs)
     assert all(s["settings"]["gradient_checkpointing"] is False for s in specs)
     assert all(s["settings"]["geometric_augmentation"] is True for s in specs)
+    assert {s["dataset"] for s in specs} == {"qata", "MosMed"}
+
+
+@pytest.mark.parametrize("script,expected_variants", [
+    ("run_cumulative.py", {f"I{i}" for i in range(12)}),
+    ("run_removals.py", {f"W{i}" for i in range(13)}),
+])
+def test_kvasir_cli_resolves_all_variants_and_dataset_paths(tmp_path, script, expected_variants):
+    output = tmp_path / "outputs"
+    data = tmp_path / "data"
+    result = subprocess.run([
+        sys.executable, "-S", str(ROOT / script), "--datasets", "kvasir", "--seeds", "42",
+        "--data-root", str(data), "--output-root", str(output), "--dry-run",
+    ], capture_output=True, text=True, check=True)
+    specs = json.loads(result.stdout.split("\n", 1)[1])
+    assert {s["experiment"] for s in specs} == expected_variants
+    assert len(specs) == len(expected_variants)
+    assert not output.exists()
+    for spec in specs:
+        assert spec["dataset"] == "kvasir" and spec["seed"] == 42
+        assert Path(spec["run_dir"]) == output / "kvasir" / spec["experiment"] / "seed_42"
+        config = SimpleNamespace()
+        snapshot = configure(config, spec)
+        assert config.task_name == "kvasir"
+        for split in ("train", "val", "test"):
+            assert snapshot["data"][f"{split}_dataset"] == str(data / "kvasir" / split.title())
+            assert snapshot["data"][f"{split}_text_csv"] == str(data / "kvasir/prompt" / f"{split}.csv")
 
 
 def test_cumulative_treatments_do_not_leak_text_or_losses():
@@ -138,9 +166,10 @@ def test_mismatched_test_metadata_cannot_be_marked_complete(tmp_path, monkeypatc
         runner.completed(specs[0])
 
 
-def test_preflight_checks_prompts_and_input_fingerprint(tmp_path):
-    specs = specs_at(tmp_path, variants=("I7",), datasets=("qata",), seeds=(42,))
-    dataset = tmp_path / "data" / "qata"
+@pytest.mark.parametrize("dataset_name", ["qata", "kvasir"])
+def test_preflight_checks_prompts_and_input_fingerprint(tmp_path, dataset_name):
+    specs = specs_at(tmp_path, variants=("I7",), datasets=(dataset_name,), seeds=(42,))
+    dataset = tmp_path / "data" / dataset_name
     (dataset / "prompt").mkdir(parents=True)
     for split in ("Train", "Val", "Test"):
         for folder in ("Images", "GTs"):
@@ -155,5 +184,5 @@ def test_preflight_checks_prompts_and_input_fingerprint(tmp_path):
     (dataset / "prompt" / "test.csv").write_text("Image,Description\n0.png,finding\n")
     with pytest.raises(ValueError, match="description"):
         runner.validate_data(specs)
-    image_only = specs_at(tmp_path, variants=("I0",), datasets=("qata",), seeds=(42,))
+    image_only = specs_at(tmp_path, variants=("I0",), datasets=(dataset_name,), seeds=(42,))
     assert runner.validate_data(image_only)

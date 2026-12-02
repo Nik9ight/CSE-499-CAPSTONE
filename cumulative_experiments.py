@@ -12,7 +12,8 @@ VARIANT_NAMES = (
     "PEAL alignment", "Joint regional router (full model)",
 )
 VARIANTS = tuple(f"I{i}" for i in range(12))
-DATASETS = ("qata", "MosMed")
+DEFAULT_DATASETS = ("qata", "MosMed")
+DATASETS = (*DEFAULT_DATASETS, "kvasir")
 SEEDS = (42, 1337, 2026)
 
 

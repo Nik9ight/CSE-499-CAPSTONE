@@ -13,9 +13,9 @@ from cumulative_experiments import SEEDS, make_spec
 from experiment_io import atomic_json
 
 
-def make_study(root, scores=(0.81, 0.87, 0.85)):
+def make_study(root, scores=(0.81, 0.87, 0.85), dataset="qata"):
     for seed, score in zip(SEEDS, scores):
-        spec = make_spec("qata", "I11", seed, root / "data", root)
+        spec = make_spec(dataset, "I11", seed, root / "data", root)
         run_dir = Path(spec["run_dir"])
         atomic_json(run_dir / "spec.json", spec)
         atomic_json(run_dir / "train_result.json", {
@@ -77,12 +77,13 @@ def test_reject_wrong_variant_identity(tmp_path):
         xai.select_best_i11(tmp_path, "qata")
 
 
-def test_dry_run_without_site_packages_or_writes(tmp_path):
-    make_study(tmp_path)
+@pytest.mark.parametrize("dataset", ["qata", "kvasir"])
+def test_dry_run_without_site_packages_or_writes(tmp_path, dataset):
+    make_study(tmp_path, dataset=dataset)
     output = tmp_path / "figures"
     run = subprocess.run([
         sys.executable, "-S", str(ROOT / "visualize_i11.py"), "--study-root", str(tmp_path),
-        "--dataset", "qata", "--output-dir", str(output), "--dry-run",
+        "--dataset", dataset, "--output-dir", str(output), "--dry-run",
     ], capture_output=True, text=True, check=True)
     assert "Selected seed 1337" in run.stdout
     assert not output.exists()

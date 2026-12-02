@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from cumulative_experiments import DATASETS, SEEDS, VARIANTS, make_spec
+from cumulative_experiments import DATASETS, DEFAULT_DATASETS, SEEDS, VARIANTS, make_spec
 from experiment_io import atomic_json
 
 ROOT = Path(__file__).resolve().parent
@@ -272,7 +272,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
     parser.add_argument("--output-root", type=Path, default=ROOT / "cumulative_results")
-    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=list(DATASETS))
+    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=list(DEFAULT_DATASETS),
+                        help="Datasets to run (default: qata MosMed); select kvasir explicitly.")
     parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS))
     parser.add_argument("--experiments", nargs="+", choices=VARIANTS, default=list(VARIANTS))
     parser.add_argument("--workers", type=int, default=2)

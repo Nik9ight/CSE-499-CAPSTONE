@@ -6,7 +6,7 @@ from pathlib import Path
 import signal
 import sys
 
-from removal_experiments import DATASETS, SEEDS, VARIANTS, REUSABLE_VARIANTS, make_spec
+from removal_experiments import DATASETS, DEFAULT_DATASETS, SEEDS, VARIANTS, REUSABLE_VARIANTS, make_spec
 from removal_reuse import prepare_reuse, import_reuse
 from run_cumulative import ROOT, run_study, write_results
 
@@ -17,7 +17,8 @@ def main(argv=None):
     parser.add_argument("--output-root", type=Path, default=ROOT / "removal_results")
     parser.add_argument("--reuse-cumulative", type=Path, metavar="ROOT",
                         help="Reuse completed I11 as W0 and I10 as W10 from this cumulative output root.")
-    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=list(DATASETS))
+    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=list(DEFAULT_DATASETS),
+                        help="Datasets to run (default: qata MosMed); select kvasir explicitly.")
     parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS))
     parser.add_argument("--experiments", nargs="+", choices=VARIANTS, default=list(VARIANTS))
     parser.add_argument("--workers", type=int, default=2)

@@ -23,6 +23,51 @@ Expected data layout, including case-sensitive dataset and folder names:
 
 Prompt CSVs need `Image,Description` columns, with `Image` matching each image filename, including its extension. Image-only models themselves never load prompts or BERT; the batch preflight checks prompts because later rows require them.
 
+`kvasir` is also supported by the cumulative runner, removal runner, and I11
+visualizer. Select it explicitly with `--datasets kvasir` (or `--dataset kvasir`
+for visualization). Omitting `--datasets` continues to select `qata MosMed`.
+To run all three, pass `--datasets qata MosMed kvasir`.
+
+Extract the supplied `kvasir.zip` from `s3://amzn-s3-runpod-cse499b/kvasir.zip` so
+the following paths exist under your `--data-root`:
+
+```text
+<data-root>/kvasir/
+  Train/Images/    Train/GTs/
+  Val/Images/      Val/GTs/
+  Test/Images/     Test/GTs/
+  prompt/train.csv
+  prompt/val.csv
+  prompt/test.csv
+```
+
+The folder name is lowercase `kvasir`; split names remain `Train`, `Val`, and
+`Test`. `--data-root` is the parent of `kvasir/`. The existing RGB image/binary
+mask loader, prompt checks, and I0–I11/W0–W12 recipes apply unchanged, including
+geometric augmentation during training and the configured text encoder.
+
+```bash
+# Preview Kvasir I0–I10, seed 42.
+bash run_cumulative.sh --datasets kvasir --seeds 42 \
+  --experiments I0 I1 I2 I3 I4 I5 I6 I7 I8 I9 I10 \
+  --output-root cumulative_results_kvasir_seed42 --dry-run
+
+# Train and test those runs; use --preflight-only to check the setup first.
+bash run_cumulative.sh --datasets kvasir --seeds 42 \
+  --experiments I0 I1 I2 I3 I4 I5 I6 I7 I8 I9 I10 \
+  --output-root cumulative_results_kvasir_seed42
+
+# Kvasir component removals, excluding W0 and W10.
+bash run_removals.sh --datasets kvasir --seeds 42 \
+  --experiments W1 W2 W3 W4 W5 W6 W7 W8 W9 W11 W12 \
+  --output-root removal_results_kvasir_seed42
+```
+
+These examples assume `./data/kvasir`; supply `--data-root` for another parent
+directory. CPU affinity can still be applied with `taskset -c "$ECORE_CPUS"`
+after identifying the efficiency-core IDs. Use new study output directories for
+this code version: the manifest checks the source hash when resuming older runs.
+
 ```bash
 # List all 72 resolved configurations; works without PyTorch or local datasets.
 bash run_cumulative.sh --dry-run
@@ -252,7 +297,8 @@ python visualize_i11.py \
 ```
 
 Replace example filenames with names from the dataset. `--data-root` is the
-parent of `qata/` and `MosMed/`; omit it to use the path recorded in `spec.json`.
+parent of the selected dataset folder (`qata/`, `MosMed/`, or `kvasir/`); omit it
+to use the path recorded in `spec.json`.
 If copying results from another machine, retain each seed's `spec.json` and
 `train_result.json`, plus the winning `models/best*.ckpt`. The script first looks
 for that exact checkpoint basename inside the copied run, so old absolute paths

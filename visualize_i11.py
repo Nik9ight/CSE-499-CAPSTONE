@@ -347,7 +347,8 @@ def export_visualizations(args, selection: dict, dataset_dir: Path, output_dir: 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--study-root", type=Path, required=True, help="Cumulative output root containing qata/ and MosMed/.")
+    parser.add_argument("--study-root", type=Path, required=True,
+                        help="Cumulative output root containing the selected dataset folder (qata, MosMed, or kvasir).")
     parser.add_argument("--dataset", choices=DATASETS, required=True, help="Select the best I11 seed within this dataset.")
     parser.add_argument("--data-root", type=Path, help="Root containing dataset folders; defaults to the winning spec's data_root.")
     parser.add_argument("--output-dir", type=Path, help="Empty destination; default: study-root/xai/dataset/seed_TIMESTAMP.")
