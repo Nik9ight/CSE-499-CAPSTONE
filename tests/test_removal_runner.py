@@ -52,6 +52,52 @@ def test_removals_change_only_the_named_component(tmp_path):
         variant_settings("W13")
 
 
+def test_uniform_reference_preserves_each_removal_and_recipe(tmp_path):
+    full = variant_settings("W7")
+    assert variant_settings("W0", reference_model="W7") == full
+    for variant in VARIANTS:
+        if variant == "W7":
+            continue
+        original = make_spec("qata", variant, 42, tmp_path, tmp_path / "original")
+        uniform = make_spec("qata", variant, 42, tmp_path, tmp_path / "uniform", reference_model="W7")
+        expected = dict(original["settings"])
+        # Removing hierarchy still uses the final text layer; do not overwrite it.
+        if variant != "W8":
+            expected["text_fusion_mode"] = "uniform"
+        assert uniform["settings"] == expected
+        assert uniform["evaluation"] == original["evaluation"]
+        assert uniform["reference_model"] == "W7"
+        assert uniform["reference_experiment"] == "W0"
+        assert uniform["study"] == "uniform_full_model_removals"
+        assert "I10" not in uniform["description"]
+    with pytest.raises(ValueError, match="already uses uniform"):
+        variant_settings("W7", reference_model="W7")
+
+
+def test_requested_uniform_matrix_dry_run(tmp_path):
+    variants = ["W1", "W2", "W3", "W4", "W5", "W6", "W9", "W10", "W11"]
+    destination = tmp_path / "uniform"
+    result = subprocess.run([
+        sys.executable, "-S", str(ROOT / "run_removals.py"), "--dry-run",
+        "--reference-model", "W7", "--datasets", "qata", "MosMed",
+        "--seeds", "42", "1337", "2026", "--experiments", *variants,
+        "--output-root", str(destination),
+    ], capture_output=True, text=True, check=True)
+    specs = json.loads(result.stdout.split("\n", 1)[1])
+    assert len(specs) == len({s["run_dir"] for s in specs}) == 54
+    assert all(s["settings"]["text_fusion_mode"] == "uniform" for s in specs)
+    assert all(s["settings"]["vit_depth"] == 2 and s["settings"]["geometric_augmentation"] for s in specs)
+    assert not any("reused_from" in s for s in specs)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("options", [("--experiments", "W7"), ("--reuse-cumulative", "cumulative_results")])
+def test_uniform_reference_rejects_redundant_or_incompatible_runs(options):
+    result = subprocess.run([sys.executable, str(ROOT / "run_removals.py"), "--dry-run",
+                             "--reference-model", "W7", *options], capture_output=True, text=True)
+    assert result.returncode == 2
+
+
 @pytest.mark.parametrize("options", [("--seeds", "42", "42"), ("--workers", "-1"),
                                      ("--experiments", "I11"), ("--seeds", "-1")])
 def test_cli_rejects_invalid_studies(options):

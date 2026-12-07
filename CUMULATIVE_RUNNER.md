@@ -308,6 +308,40 @@ Use a new output directory when changing code, data, or the selected matrix.
 python -m pytest tests/test_removal_runner.py tests/test_removal_models.py -q
 ```
 
+### Removals from the uniform-mixing W7 reference
+
+Use `--reference-model W7` to start from I11 with uniform text-layer mixing,
+then apply each selected removal. The original I11 study remains the default.
+To run only the nine configurations that need uniform-mixing counterparts:
+
+```bash
+bash run_removals.sh \
+  --reference-model W7 \
+  --datasets qata MosMed \
+  --seeds 42 1337 2026 \
+  --experiments W1 W2 W3 W4 W5 W6 W9 W10 W11 \
+  --output-root removal_results_uniform
+```
+
+This schedules **54 train/test runs** with depth 2, batch size 32, and geometric
+augmentation enabled. Add `--dry-run` to inspect them without training, or
+`--preflight-only` to check the GPU/data environment. Use a separate output root
+from the learned-mixing study. Transfer the updated runner files to the GPU machine
+before using the new option.
+
+Under this option, W0 denotes the uniform reference (the original W7 architecture).
+W7 is excluded from the default matrix and rejected when explicitly selected,
+because removing learned mixing again would duplicate the reference. W8 still
+switches to final-layer text; W12 still removes language. Uniform W10 is not I10,
+so `--reuse-cumulative` is rejected for this study.
+
+The command above does not train or import the existing W7 reference. Its scores
+can be reported alongside the new results, but automatic paired-difference columns
+remain blank without a selected, completed W0 in this study. New runs share an
+initialization archive within their own output root; matching initialization to
+historical W7 runs is not verified by this command. Keep the exported uniform-study
+results separate from the original I11-removal exports.
+
 ## Visualize the best I11 seed
 
 `visualize_i11.py` compares **validation global Dice** in the three I11

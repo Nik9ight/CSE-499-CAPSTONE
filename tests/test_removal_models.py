@@ -18,17 +18,19 @@ from test_training_evaluation import tiny_settings, sample_batch, sample_loader
 from test_cumulative_models import restore_worker_config
 
 
-def model_settings(tiny, variant, checkpointed=False):
-    treatment = variant_settings(variant)
+def model_settings(tiny, variant, checkpointed=False, reference_model="I11"):
+    treatment = variant_settings(variant, reference_model=reference_model)
     return {**tiny, **{k: v for k, v in treatment.items() if k in tiny},
             "use_checkpoint": checkpointed}
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.parametrize("variant,reference_model",
+                         [(v, "I11") for v in VARIANTS] +
+                         [(v, "W7") for v in ("W1", "W2", "W3", "W4", "W5", "W6", "W9", "W10", "W11")])
 @pytest.mark.parametrize("checkpointed", [False, True])
-def test_removal_backward_reload_and_component_behavior(tiny_settings, variant, checkpointed, tmp_path, monkeypatch):
-    treatment = variant_settings(variant)
-    settings = model_settings(tiny_settings, variant, checkpointed)
+def test_removal_backward_reload_and_component_behavior(tiny_settings, variant, reference_model, checkpointed, tmp_path, monkeypatch):
+    treatment = variant_settings(variant, reference_model=reference_model)
+    settings = model_settings(tiny_settings, variant, checkpointed, reference_model)
     if variant == "W12":
         monkeypatch.setattr(architecture, "TextEncoder", lambda **k: pytest.fail("BERT constructed"))
     module = LViTLightningModule(model_kwargs=settings, backbone_pretrained=False,
@@ -55,7 +57,7 @@ def test_removal_backward_reload_and_component_behavior(tiny_settings, variant, 
         assert module.model.use_high_res_tail is False
     if variant == "W6":
         assert terms["deep_supervision_loss"] == 0
-    if variant in ("W7", "W8"):
+    if variant in ("W7", "W8") or reference_model == "W7":
         assert not module.model.text_fusion.alpha.requires_grad
         assert module.model.text_fusion.alpha.grad is None
     if variant == "W12":
