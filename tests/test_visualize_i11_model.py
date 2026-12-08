@@ -63,12 +63,14 @@ def test_binary_metrics_empty_and_false_positive():
     assert xai.binary_metrics(np.ones((2, 2)), np.zeros((2, 2)))["iou"] == 0
 
 
-def test_real_i11_checkpoint_to_figures(tmp_path, monkeypatch):
+@pytest.mark.parametrize("experiment,dataset_name", [("I11", "qata"), ("W7", "kvasir")])
+def test_real_checkpoint_to_figures(tmp_path, monkeypatch, experiment, dataset_name):
     pytest.importorskip("matplotlib")
     import cv2
     import bertem
     import nets.LViT_new as architecture
     from cumulative_experiments import SEEDS, make_spec, variant_settings
+    from removal_experiments import make_spec as removal_spec, variant_settings as removal_settings
     from experiment_io import atomic_json
     from model_settings import model_kwargs_from_config
     import Config as config
@@ -78,14 +80,16 @@ def test_real_i11_checkpoint_to_figures(tmp_path, monkeypatch):
     monkeypatch.setattr(architecture, "TextEncoder", LocalTextEncoder)
     monkeypatch.setattr(architecture, "get_backbone_features",
                         lambda *a, **kw: (LocalBackbone(), [8, 16, 32, 64]))
+    spec_factory = removal_spec if experiment == "W7" else make_spec
+    treatment = (removal_settings if experiment == "W7" else variant_settings)(experiment)
     settings = model_kwargs_from_config(config)
-    settings.update({key: value for key, value in variant_settings("I11").items() if key in settings})
+    settings.update({key: value for key, value in treatment.items() if key in settings})
     settings.update(img_size=64, text_embed_dim=8, vit_depth=2, vit_heads=2,
                     aspp_in_out_ch=32, drop_path_rate=0.0, aspp_dropout=0.0, use_checkpoint=True)
     model = architecture.LViTN(None, backbone_pretrained=False, **settings).eval()
     study = tmp_path / "study"
     for seed, score in zip(SEEDS, (0.8, 0.9, 0.85)):
-        spec = make_spec("qata", "I11", seed, tmp_path / "data", study)
+        spec = spec_factory(dataset_name, experiment, seed, tmp_path / "data", study)
         run_dir = Path(spec["run_dir"])
         path = run_dir / "models/best.ckpt"
         path.parent.mkdir(parents=True)
@@ -95,7 +99,7 @@ def test_real_i11_checkpoint_to_figures(tmp_path, monkeypatch):
             torch.save({"hyper_parameters": {"model_kwargs": settings},
                         "state_dict": {f"model.{k}": v for k, v in model.state_dict().items()}}, path)
 
-    dataset_dir = tmp_path / "data/qata"
+    dataset_dir = tmp_path / "data" / dataset_name
     for subdir in ("Test/Images", "Test/GTs", "prompt"):
         (dataset_dir / subdir).mkdir(parents=True)
     pixels = np.linspace(0, 255, 64 * 64 * 3).reshape(64, 64, 3).astype(np.uint8)
@@ -123,10 +127,22 @@ def test_real_i11_checkpoint_to_figures(tmp_path, monkeypatch):
         expected = model(sample["image"].unsqueeze(0), text)["main"].sigmoid()[0, 0].numpy()
 
     output = tmp_path / "figures"
-    xai.main(["--study-root", str(study), "--dataset", "qata", "--output-dir", str(output),
+    titles = []
+    save_figures = xai.save_figures
+
+    def capture_title(directory, rgb, truth, result, title, prompt, metrics, dpi):
+        titles.append(title)
+        return save_figures(directory, rgb, truth, result, title, prompt, metrics, dpi)
+
+    monkeypatch.setattr(xai, "save_figures", capture_title)
+    xai.main(["--study-root", str(study), "--dataset", dataset_name,
+              "--experiment", experiment, "--output-dir", str(output),
               "--device", "cpu", "--num-cases", "1", "--dpi", "45"])
     manifest = json.loads((output / "selection.json").read_text())
     assert manifest["seed"] == 1337 and manifest["status"] == "completed"
+    assert manifest["experiment"] == experiment
+    assert manifest["text_fusion_mode"] == treatment["text_fusion_mode"]
+    assert titles == [f"GRACE {experiment} | {dataset_name} | seed 1337 | example.png"]
     assert manifest["use_tta"] is False and manifest["threshold"] == 0.5
     case_dir = output / "0001_example"
     for name in ("summary.png", "summary.pdf", "prediction.png", "routing_stage1.png",
@@ -141,5 +157,6 @@ def test_real_i11_checkpoint_to_figures(tmp_path, monkeypatch):
         assert maps["grad_cam"].shape == (64, 64) and np.isfinite(maps["grad_cam"]).all()
     assert (output / "cases.csv").exists()
     with pytest.raises(ValueError, match="not empty"):
-        xai.main(["--study-root", str(study), "--dataset", "qata", "--output-dir", str(output),
+        xai.main(["--study-root", str(study), "--dataset", dataset_name,
+                  "--experiment", experiment, "--output-dir", str(output),
                   "--device", "cpu"])

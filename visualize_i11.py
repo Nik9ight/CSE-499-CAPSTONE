@@ -1,4 +1,4 @@
-"""Select the best validation-scoring I11 seed and export GRACE XAI figures."""
+"""Select the best validation-scoring I11 or W7 seed and export GRACE XAI figures."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,7 @@ from experiment_io import atomic_json
 
 
 SCORE_KEY = "best_val_global_dice"
+EXPERIMENTS = ("I11", "W7")
 SOURCE_LABELS = ("Text 1 (layers 1-3)", "Text 2 (layers 4-6)",
                  "Text 3 (layers 7-9)", "Text 4 (layers 10-12)",
                  "Previous stage", "No update")
@@ -24,18 +25,20 @@ SOURCE_LABELS = ("Text 1 (layers 1-3)", "Text 2 (layers 4-6)",
 def read_json(path: Path) -> dict:
     """Read required run metadata; never infer scores from checkpoint filenames."""
     if not path.is_file():
-        raise FileNotFoundError(f"Required cumulative-run metadata is missing: {path}")
+        raise FileNotFoundError(f"Required run metadata is missing: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def select_best_i11(study_root: Path, dataset: str) -> dict:
+def select_best_run(study_root: Path, dataset: str, experiment: str = "I11") -> dict:
     """Compare all three completed training runs using validation Dice only."""
+    if experiment not in EXPERIMENTS:
+        raise ValueError(f"Unsupported visualization experiment: {experiment}")
     root = Path(study_root).resolve()
     candidates = []
     for seed in SEEDS:
-        run_dir = root / dataset / "I11" / f"seed_{seed}"
+        run_dir = root / dataset / experiment / f"seed_{seed}"
         spec = read_json(run_dir / "spec.json")
-        if (spec.get("dataset"), spec.get("experiment"), spec.get("seed")) != (dataset, "I11", seed):
+        if (spec.get("dataset"), spec.get("experiment"), spec.get("seed")) != (dataset, experiment, seed):
             raise ValueError(f"Run identity does not match its directory: {run_dir}")
         result = read_json(run_dir / "train_result.json")
         score = result.get(SCORE_KEY)
@@ -52,7 +55,7 @@ def select_best_i11(study_root: Path, dataset: str) -> dict:
     # Prefer the copied study's checkpoint, supporting Linux-to-Windows transfers.
     basename = recorded.replace("\\", "/").rsplit("/", 1)[-1]
     if not basename.startswith("best") or not basename.endswith(".ckpt"):
-        raise ValueError(f"Expected the cumulative runner's best*.ckpt, got {recorded!r}")
+        raise ValueError(f"Expected the runner's best*.ckpt, got {recorded!r}")
     checkpoint = Path(winner["run_dir"]) / "models" / basename
     if not checkpoint.is_file():
         checkpoint = Path(recorded)
@@ -61,9 +64,14 @@ def select_best_i11(study_root: Path, dataset: str) -> dict:
             f"The winning seed {winner['seed']} checkpoint is missing. Copy {basename} into "
             f"{Path(winner['run_dir']) / 'models'}. Selection will not fall back to another seed."
         )
-    return {"dataset": dataset, "experiment": "I11", "selection_metric": SCORE_KEY,
+    return {"dataset": dataset, "experiment": experiment, "selection_metric": SCORE_KEY,
             "tie_break": "lowest seed", "candidates": candidates, **winner,
             "checkpoint": str(checkpoint.resolve())}
+
+
+def select_best_i11(study_root: Path, dataset: str) -> dict:
+    """Preserve the original I11 selection API."""
+    return select_best_run(study_root, dataset, "I11")
 
 
 def select_case_indices(names: list[str], cases: list[str] | None, limit: int) -> list[int]:
@@ -100,7 +108,7 @@ def explain_case(model, image, text) -> dict:
     if image.shape[0] != 1:
         raise ValueError("XAI processes one image at a time.")
     if model.router_config["mode"] != "region":
-        raise ValueError("I11 XAI requires a regional-router checkpoint.")
+        raise ValueError("XAI requires a regional-router checkpoint.")
     captured = {}
 
     def capture(_module, _inputs, output):
@@ -276,6 +284,7 @@ def export_visualizations(args, selection: dict, dataset_dir: Path, output_dir: 
     indices = select_case_indices(dataset.images_list, args.cases, args.num_cases)
     output_dir.mkdir(parents=True, exist_ok=True)
     metadata = {**selection, "status": "running", "split": args.split,
+                "text_fusion_mode": model.text_fusion_mode,
                 "dataset_dir": str(dataset_dir), "output_dir": str(output_dir),
                 "checkpoint_sha256": file_sha256(Path(selection["checkpoint"])),
                 "prompt_csv_sha256": file_sha256(prompt_path),
@@ -312,7 +321,7 @@ def export_visualizations(args, selection: dict, dataset_dir: Path, output_dir: 
             case_dir.mkdir()
             prompt = dataset.img_to_text[name]
             save_figures(case_dir, rgb, truth, result,
-                         f"GRACE I11 | {selection['dataset']} | seed {selection['seed']} | {name}",
+                         f"GRACE {selection['experiment']} | {selection['dataset']} | seed {selection['seed']} | {name}",
                          prompt, metrics, args.dpi)
             if not cv2.imwrite(str(case_dir / "prediction.png"), prediction.astype(np.uint8) * 255):
                 raise OSError(f"Could not write prediction mask to {case_dir}")
@@ -348,8 +357,10 @@ def export_visualizations(args, selection: dict, dataset_dir: Path, output_dir: 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--study-root", type=Path, required=True,
-                        help="Cumulative output root containing the selected dataset folder (qata, MosMed, or kvasir).")
-    parser.add_argument("--dataset", choices=DATASETS, required=True, help="Select the best I11 seed within this dataset.")
+                        help="Cumulative or removal output root containing the selected dataset folder.")
+    parser.add_argument("--dataset", choices=DATASETS, required=True, help="Select the best seed within this dataset.")
+    parser.add_argument("--experiment", choices=EXPERIMENTS, default="I11",
+                        help="Experiment folder to visualize (default: I11; W7 uses uniform text mixing).")
     parser.add_argument("--data-root", type=Path, help="Root containing dataset folders; defaults to the winning spec's data_root.")
     parser.add_argument("--output-dir", type=Path, help="Empty destination; default: study-root/xai/dataset/seed_TIMESTAMP.")
     parser.add_argument("--split", choices=("test", "val"), default="test")
@@ -366,7 +377,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.num_cases < 0 or args.dpi < 1:
         parser.error("--num-cases must be >= 0 and --dpi must be >= 1.")
-    selection = select_best_i11(args.study_root, args.dataset)
+    selection = select_best_run(args.study_root, args.dataset, args.experiment)
     spec = read_json(Path(selection["run_dir"]) / "spec.json")
     data_root = args.data_root or Path(spec["data_root"])
     dataset_dir = data_root.resolve() / args.dataset
@@ -374,7 +385,7 @@ def main(argv: list[str] | None = None) -> None:
     output_dir = (args.output_dir or args.study_root / "xai" / args.dataset /
                   f"seed_{selection['seed']}_{stamp}").resolve()
     for candidate in selection["candidates"]:
-        print(f"I11 seed {candidate['seed']}: validation Dice = {candidate[SCORE_KEY]:.6f}")
+        print(f"{args.experiment} seed {candidate['seed']}: validation Dice = {candidate[SCORE_KEY]:.6f}")
     print(f"Selected seed {selection['seed']}: {selection['checkpoint']}")
     print(f"Data: {dataset_dir / args.split.title()}\nOutput: {output_dir}", flush=True)
     if args.dry_run:

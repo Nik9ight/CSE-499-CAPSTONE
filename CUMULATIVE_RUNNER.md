@@ -23,7 +23,7 @@ Expected data layout, including case-sensitive dataset and folder names:
 
 Prompt CSVs need `Image,Description` columns, with `Image` matching each image filename, including its extension. Image-only models themselves never load prompts or BERT; the batch preflight checks prompts because later rows require them.
 
-`kvasir` is also supported by the cumulative runner, removal runner, and I11
+`kvasir` is also supported by the cumulative runner, removal runner, and I11/W7
 visualizer. Select it explicitly with `--datasets kvasir` (or `--dataset kvasir`
 for visualization). Omitting `--datasets` continues to select `qata MosMed`.
 To run all three, pass `--datasets qata MosMed kvasir`.
@@ -342,13 +342,15 @@ initialization archive within their own output root; matching initialization to
 historical W7 runs is not verified by this command. Keep the exported uniform-study
 results separate from the original I11-removal exports.
 
-## Visualize the best I11 seed
+## Visualize the best I11 or W7 seed
 
-`visualize_i11.py` compares **validation global Dice** in the three I11
+`visualize_i11.py` compares **validation global Dice** in the selected experiment's three
 `train_result.json` files (seeds 42, 1337, and 2026) for one dataset, then loads
 the winning run's best checkpoint. It requires all three training results;
 test scores do not participate in selection. Exact ties choose the lowest seed.
 The script restores architecture settings from the checkpoint and needs no retraining.
+The default experiment is I11; use `--experiment W7` for the uniform-mixing
+model trained by `run_removals.sh --experiments W7` under the default I11 reference.
 
 ```bash
 # Check the selected seed and paths without loading PyTorch or model weights.
@@ -367,7 +369,18 @@ python visualize_i11.py \
   --dataset MosMed \
   --data-root /workspace/data \
   --cases example1.png example2.png
+
+# Visualize the best W7 seed from the three Kvasir removal runs.
+python visualize_i11.py \
+  --study-root removal_w7_kvasir \
+  --dataset kvasir \
+  --experiment W7 \
+  --num-cases 8
 ```
+
+Add `--dry-run` to check W7 seed selection and checkpoint paths without exporting.
+The W7 command reads `removal_w7_kvasir/kvasir/W7/seed_<seed>/`, restores uniform
+mixing from the checkpoint, and labels the figures and selection metadata as W7.
 
 Replace example filenames with names from the dataset. `--data-root` is the
 parent of the selected dataset folder (`qata/`, `MosMed/`, or `kvasir/`); omit it
@@ -402,7 +415,8 @@ Each case contains:
 
 The export root contains `selection.json` with all three validation scores, the
 winning checkpoint and hash, protocol, versions, selected filenames, and export
-status, plus `cases.csv` with per-case metrics. Cases default to the first sorted
+status, including the experiment and restored text-mixing mode, plus `cases.csv`
+with per-case metrics. Cases default to the first sorted
 filenames, not those with the highest test scores. Subset metrics are not full-test results.
 
 The prediction protocol remains one native-size FP32 forward (224 square for the
